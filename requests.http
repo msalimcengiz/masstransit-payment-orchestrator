@@ -1,0 +1,59 @@
+# Try the API by hand after `make up` (VS Code REST Client / JetBrains HTTP client).
+# The keys below are the demo values from docker-compose.yml.
+@api = http://localhost:8098
+@bank = http://localhost:8099
+@key = demo-key-acme
+
+### 1. Submit a payment: 202, status Submitted
+# @name payment
+POST {{api}}/payments
+X-Api-Key: {{key}}
+Idempotency-Key: order-1001
+Content-Type: application/json
+
+{ "amount": 249.90, "currency": "TRY", "cardToken": "tok_visa" }
+
+### 2. A moment later it is Completed. Send request 1 again: 200 and Idempotent-Replayed: true
+GET {{api}}/payments/{{payment.response.body.id}}
+X-Api-Key: {{key}}
+
+### 3. A card the bank declines → Declined
+POST {{api}}/payments
+X-Api-Key: {{key}}
+Idempotency-Key: order-1002
+Content-Type: application/json
+
+{ "amount": 80, "currency": "TRY", "cardToken": "tok_declined" }
+
+### 4. Authorized, but the capture is refused → the hold is voided, then Failed
+POST {{api}}/payments
+X-Api-Key: {{key}}
+Idempotency-Key: order-1003
+Content-Type: application/json
+
+{ "amount": 80, "currency": "TRY", "cardToken": "tok_capture_fails" }
+
+### 5. What the bank recorded: authorizations, captures, repeated requests
+GET {{bank}}/admin/ledger
+
+### 6. Make the bank unreliable, then submit a few payments and watch them complete anyway
+POST {{bank}}/admin/faults
+Content-Type: application/json
+
+{ "errorRate": 0.2, "lostResponseRate": 0.15, "slowRate": 0.1, "slowMs": 2500 }
+
+### 7. Take the bank down. Payments stay in Authorizing; put it back and they finish
+POST {{bank}}/admin/faults
+Content-Type: application/json
+
+{ "down": true }
+
+### 8. Back to normal
+POST {{bank}}/admin/faults
+Content-Type: application/json
+
+{ }
+
+### 9. Counts by state
+GET {{api}}/admin/summary
+X-Api-Key: demo-key-admin

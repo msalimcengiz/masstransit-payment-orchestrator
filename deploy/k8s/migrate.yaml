@@ -1,0 +1,22 @@
+# Applies the EF Core migrations. Run before a rollout that changes the schema.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: payments-migrate
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/msalimcengiz/masstransit-payment-orchestrator-worker
+          args: ["--migrate"]
+          envFrom:
+            - secretRef: { name: payments }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }

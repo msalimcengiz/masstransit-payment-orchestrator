@@ -1,0 +1,107 @@
+name: payments
+
+# Local stack. Passwords and merchant keys below are throwaway demo values;
+# deploy/k8s reads the real ones from a Secret.
+x-env: &env
+  ConnectionStrings__Payments: "Host=postgres;Database=payments;Username=payments;Password=${POSTGRES_PASSWORD:-local-demo-only};Maximum Pool Size=60;Timeout=5"
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Username: payments
+  RabbitMq__Password: "${RABBITMQ_PASSWORD:-local-demo-only}"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-local-demo-only}"
+    command: ["postgres", "-c", "max_connections=300"]
+    ports: ["5438:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    hostname: rabbitmq     # the data directory is named after the node; keep the name stable across restarts
+    environment:
+      RABBITMQ_DEFAULT_USER: payments
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:-local-demo-only}"
+    ports: ["15674:15672"]
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 10s
+      retries: 30
+    restart: unless-stopped
+
+  bank:
+    build: { context: ., target: bank }
+    ports: ["8099:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build: { context: ., target: worker }
+    command: ["--migrate"]
+    environment: *env
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., target: api }
+    deploy: { replicas: 2 }
+    environment:
+      <<: *env
+      Merchants__Keys__demo-key-acme: acme
+      Merchants__Keys__demo-key-globex: globex
+      Merchants__AdminKey: demo-key-admin
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    healthcheck: &healthz
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., target: worker }
+    deploy: { replicas: 2 }
+    environment:
+      <<: *env
+      Bank__BaseUrl: http://bank:8080
+      Orchestration__StuckAfter: "${STUCK_AFTER:-00:00:10}"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      bank: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes: ["./deploy/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["8098:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  rabbitdata:

@@ -1,0 +1,13 @@
+# Not secret. The Secret "payments" is created outside this repository and must hold:
+#   ConnectionStrings__Payments, RabbitMq__Password, Merchants__AdminKey and one
+#   Merchants__Keys__<key>=<merchant id> entry per merchant.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payments
+data:
+  RabbitMq__Host: rabbitmq.messaging.svc
+  RabbitMq__Username: payments
+  Bank__BaseUrl: https://api.bank.example.com
+  Bank__AttemptTimeout: "00:00:01.500"
+  Orchestration__StuckAfter: "00:00:10"

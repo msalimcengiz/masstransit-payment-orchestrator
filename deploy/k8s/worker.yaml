@@ -1,0 +1,49 @@
+# Workers are stateless: saga state is in PostgreSQL, messages are in RabbitMQ. Killing a pod
+# only delays the messages it had not acknowledged; they are redelivered to another pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-worker
+  labels: { app: payments-worker }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: payments-worker }
+  template:
+    metadata:
+      labels: { app: payments-worker }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8081"
+    spec:
+      # Longer than the host's 25 s shutdown timeout: messages in flight finish before the pod goes.
+      terminationGracePeriodSeconds: 40
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: worker
+          image: ghcr.io/msalimcengiz/masstransit-payment-orchestrator-worker
+          ports: [{ name: http, containerPort: 8081 }]
+          envFrom:
+            - configMapRef: { name: payments }
+            - secretRef: { name: payments }
+          resources:
+            requests: { cpu: 300m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments-worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: payments-worker }
